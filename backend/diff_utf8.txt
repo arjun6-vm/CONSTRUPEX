@@ -1,0 +1,1214 @@
+﻿diff --git a/backend/app.py b/backend/app.py
+index 0fd9caf0..722d103e 100644
+--- a/backend/app.py
++++ b/backend/app.py
+@@ -12,6 +12,7 @@ import zipfile
+ from io import BytesIO
+ import shutil
+ import time
++import traceback
+ from reportlab.pdfgen import canvas
+ from reportlab.lib.pagesizes import A4
+ from PIL import Image, ImageDraw, ImageFont
+@@ -36,8 +37,8 @@ from database import db, init_db
+ 
+ app = Flask(__name__)
+ app.config['SECRET_KEY'] = 'construction-detector-secret-key-2025'
+-# Update to use PostGIS connection string
+-app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv('DATABASE_URL', 'postgresql://construprex_user:secure_password_123@localhost:5432/construprex_db')
++# Default to local SQLite database
++app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///construprex.db'
+ app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(hours=24)
+ 
+ # Initialize Database
+@@ -73,9 +74,12 @@ from dataset_manager import dataset_manager
+ from training_service import TrainingService
+ training_service = TrainingService(dataset_manager)
+ 
+-# Initialize Change Detector
++# Initialize Change Detector (model set after loading below)
+ from change_detection import ChangeDetector
+-change_detector = ChangeDetector(app.config['PROCESSED_IMAGES_FOLDER'])
++change_detector = ChangeDetector(app.config['PROCESSED_IMAGES_FOLDER'], model=None)
++
++# Initialize Roboflow Segmentation
++from roboflow_segmentation import segment_image as roboflow_segment
+ 
+ # Initialize Bhuvan Service (ISRO)
+ from bhuvan_service import BhuvanService
+@@ -83,26 +87,44 @@ bhuvan_service = BhuvanService()
+ 
+ # --- Continuous Learning: Model Management ---
+ CURRENT_MODEL = None
+-MODEL_PATH = os.path.join(app_dir, 'trained_models', 'production_model.pt')
++# Prioritize custom best.pt, fall back to production_model.pt
++BEST_MODEL_PATH = os.path.join(app_dir, 'trained_models', 'best.pt')
++PRODUCTION_MODEL_PATH = os.path.join(app_dir, 'trained_models', 'production_model.pt')
++MODEL_PATH = BEST_MODEL_PATH if os.path.exists(BEST_MODEL_PATH) else PRODUCTION_MODEL_PATH
+ 
+ def load_inference_model():
+     """Load the latest trained model if available."""
+-    global CURRENT_MODEL
++    global CURRENT_MODEL, MODEL_PATH
++    # Re-evaluate priority each time we reload
++    MODEL_PATH = BEST_MODEL_PATH if os.path.exists(BEST_MODEL_PATH) else PRODUCTION_MODEL_PATH
+     try:
+         if os.path.exists(MODEL_PATH):
+             from ultralytics import YOLO
+             CURRENT_MODEL = YOLO(MODEL_PATH)
+-            print(f"Ô£à Loaded production model from {MODEL_PATH}")
++            print(f"SUCCESS: Loaded model from {MODEL_PATH}")
++            # Update change detector's model reference
++            change_detector.model = CURRENT_MODEL
+         else:
+-            print("Ôä╣´©Å  No production model found. Using mock logic/base model.")
++            print("INFO: No model found. Using mock logic/base model.")
+             CURRENT_MODEL = None
+     except Exception as e:
+-        print(f"ÔØî Failed to load model: {e}")
++        print(f"ERROR: Failed to load model: {e}")
+         CURRENT_MODEL = None
+ 
+ # Initial Load
+ load_inference_model()
+-# ---------------------------------------------
++
++# Optional: Try to load a "stable" model as a secondary fallback if production fails
++try:
++    STABLE_MODEL_PATH = os.path.join(app_dir, 'trained_models', 'stable_model.pt')
++    if os.path.exists(STABLE_MODEL_PATH):
++        from ultralytics import YOLO
++        STABLE_MODEL = YOLO(STABLE_MODEL_PATH)
++        print(f"INFO: Stable fallback model loaded from {STABLE_MODEL_PATH}")
++    else:
++        STABLE_MODEL = None
++except Exception:
++    STABLE_MODEL = None
+ 
+ class User(db.Model):
+     id = db.Column(db.Integer, primary_key=True)
+@@ -146,27 +168,79 @@ class DetectionResult(db.Model):
+ 
+ def parse_kml_content(kml_path):
+     try:
+-        tree = ET.parse(kml_path)
+-        root = tree.getroot()
+-
+-        # Extract namespace
+-        ns = {'kml': 'http://www.opengis.net/kml/2.2'}
++        # Read as bytes to handle potential encoding issues
++        with open(kml_path, 'rb') as f:
++            kml_bytes = f.read()
++        
++        # Parse XML
++        root = ET.fromstring(kml_bytes)
+ 
+-        # Extract placemarks
++        # Handle namespaces dynamically
+         placemarks = []
+-        for placemark in root.findall('.//kml:Placemark', ns):
+-            name = placemark.find('kml:name', ns)
+-            description = placemark.find('kml:description', ns)
+-            coordinates = placemark.find('.//kml:coordinates', ns)
+-
+-            placemark_data = {
+-                'name': name.text if name is not None else 'Unnamed',
+-                'description': description.text if description is not None else '',
+-                'coordinates': coordinates.text.strip() if coordinates is not None else '',
+-                'geometry_type': 'Point' if placemark.find('.//kml:Point', ns) is not None else
+-                               'Polygon' if placemark.find('.//kml:Polygon', ns) is not None else 'Unknown'
+-            }
+-            placemarks.append(placemark_data)
++        for element in root.iter():
++            if element.tag.endswith('Placemark'):
++                placemark = element
++                tag_name = placemark.tag
++                if '}' in tag_name:
++                    ns_uri = tag_name.split('}')[0].strip('{')
++                    local_ns = {'ns': ns_uri}
++                else:
++                    local_ns = {}
++                
++                def find_in_ns(node, name):
++                    if not local_ns:
++                        # Try both with and without namespace if element.tag mentions namespace
++                        res = node.find(name)
++                        if res is None:
++                            # Search by tag endswith if direct match fails
++                            for child in node:
++                                if child.tag.endswith(name):
++                                    return child
++                        return res
++                    return node.find(f'ns:{name}', local_ns)
++                
++                name_node = find_in_ns(placemark, 'name')
++                description_node = find_in_ns(placemark, 'description')
++                
++                # Coordinates can be nested deep (Point/Polygon/LinearRing)
++                coordinates_node = None
++                for child in placemark.iter():
++                    if child.tag.endswith('coordinates'):
++                        coordinates_node = child
++                        break
++
++                parsed_coords = []
++                if coordinates_node is not None and coordinates_node.text:
++                    coords_str = coordinates_node.text.strip()
++                    for coord_set in coords_str.split():
++                        parts = coord_set.strip().split(',')
++                        if len(parts) >= 2:
++                            try:
++                                lon = float(parts[0])
++                                lat = float(parts[1])
++                                alt = float(parts[2]) if len(parts) > 2 else 0.0
++                                parsed_coords.append([lon, lat, alt])
++                            except ValueError:
++                                continue
++
++                # Geometry type detection
++                geom_type = 'Unknown'
++                for child in placemark:
++                    tag = child.tag
++                    if tag.endswith('Point'):
++                        geom_type = 'Point'
++                    elif tag.endswith('Polygon'):
++                        geom_type = 'Polygon'
++                    elif tag.endswith('LineString'):
++                        geom_type = 'LineString'
++
++                placemark_data = {
++                    'name': name_node.text if name_node is not None and name_node.text else 'Unnamed',
++                    'description': description_node.text if description_node is not None and description_node.text else '',
++                    'coordinates': parsed_coords,
++                    'geometry_type': geom_type
++                }
++                placemarks.append(placemark_data)
+ 
+         return {
+             'total_placemarks': len(placemarks),
+@@ -174,6 +248,7 @@ def parse_kml_content(kml_path):
+             'content': ET.tostring(root, encoding='unicode')
+         }
+     except Exception as e:
++        print(f"Error parsing KML: {e}")
+         return {'error': f'Failed to parse KML: {str(e)}'}
+ 
+ def analyze_kml_compliance(kml_data):
+@@ -367,7 +442,7 @@ def project_details(project_id):
+             'latitude': project.latitude, 'longitude': project.longitude,
+             'location_description': project.location_description,
+             'created_at': project.created_at.isoformat(),
+-            'files': [{'id': f.id, 'filename': f.original_filename, 'file_type': f.file_type,
++            'files': [{'id': f.id, 'filename': f.filename, 'original_filename': f.original_filename, 'file_type': f.file_type,
+                       'file_size': f.file_size, 'upload_date': f.upload_date.isoformat()} for f in project.files],
+             'results': results_data
+         })
+@@ -489,20 +564,81 @@ def enhance_image(project_id, file_id):
+ @app.route('/api/projects/<project_id>/process-images', methods=['POST'])
+ @jwt_required()
+ def process_images(project_id):
++    print(f"DEBUG: process_images called for project {project_id}")
+     user_id = get_jwt_identity()
++    print(f"DEBUG: user_id from JWT: {user_id}")
+     project = Project.query.filter_by(id=project_id, user_id=user_id).first()
+     if not project:
++        print(f"DEBUG: Project {project_id} not found for user {user_id}")
+         return jsonify({'message': 'Project not found'}), 404
+ 
+-    # Get the Roboflow data from the request
+-    data = request.get_json()
+-    if not data or 'predictions' not in data:
+-        return jsonify({'message': 'No Roboflow data provided'}), 400
+-
+-    # Extract the predictions from the Roboflow response
++    # Allow processing either from provided Roboflow data (legacy) OR raw image upload/file_id
++    data = request.get_json() or {}
++    
+     roboflow_predictions = data.get('predictions', [])
++    image_data_base64 = data.get('image')
++    file_id = data.get('file_id')
++    target_image_path = None
++    
++    # If no Roboflow predictions, try local inference
++    if not roboflow_predictions and CURRENT_MODEL:
++        print("[AI] PERFORMING LOCAL INFERENCE...")
++        try:
++            target_image_path = None
++            
++            # 1. Get image path
++            if file_id:
++                file_record = ProjectFile.query.filter_by(id=file_id, project_id=project_id).first()
++                if file_record:
++                    target_image_path = file_record.file_path
++            
++            if not target_image_path and image_data_base64:
++                # Save base64 to temp file for YOLO
++                import base64
++                if ',' in image_data_base64:
++                    image_data_base64 = image_data_base64.split(',', 1)[1]
++                
++                temp_filename = f"inference_{uuid.uuid4()}.jpg"
++                target_image_path = os.path.join(app.config['UPLOAD_FOLDER'], temp_filename)
++                with open(target_image_path, 'wb') as f:
++                    f.write(base64.b64decode(image_data_base64))
++            
++            if not target_image_path:
++                return jsonify({'message': 'No image data provided for inference'}), 400
++                
++            # Use Native YOLOv8 Inference instead of SAHI to prevent bounding box formatting issues
++            from ultralytics import YOLO
++            
++            # Note: We load it fresh natively to ensure parameters are cleanly applied without SAHI wrappers
++            model = YOLO(MODEL_PATH)
++            
++            # Run standard prediction
++            results = model.predict(target_image_path, conf=0.40)
++            
++            roboflow_predictions = []
++            for r in results:
++                boxes = r.boxes
++                for box in boxes:
++                    b = box.xyxy[0] 
++                    minx, miny, maxx, maxy = b[0].item(), b[1].item(), b[2].item(), b[3].item()
++                    
++                    roboflow_predictions.append({
++                        'x': float(minx + (maxx - minx) / 2),
++                        'y': float(miny + (maxy - miny) / 2),
++                        'width': float(maxx - minx),
++                        'height': float(maxy - miny),
++                        'confidence': float(box.conf[0].item()),
++                        'class': model.names[int(box.cls[0].item())].capitalize()
++                    })
++            print(f"[OK] Native inference complete. Found {len(roboflow_predictions)} objects using standard YOLOv8.")
++            
++        except Exception as e:
++            print(f"[ERROR] Local inference failed: {e}")
++            return jsonify({'message': f'Local inference failed: {str(e)}'}), 500
++    elif not roboflow_predictions and not CURRENT_MODEL:
++        return jsonify({'message': 'No model loaded and no Roboflow data provided'}), 400
+ 
+-    # Convert Roboflow predictions to satellite detections format for legal compliance analysis
++    # Convert predictions to satellite detections format for legal compliance analysis
+     satellite_detections = []
+     for i, pred in enumerate(roboflow_predictions):
+         # Calculate area from bounding box (approximate)
+@@ -517,7 +653,7 @@ def process_images(project_id):
+             'geometry_type': 'Polygon',  # Satellite detections are typically polygons
+             'satellite_detected': True,
+             'detection_confidence': pred.get('confidence', 0),
+-            'construction_type': pred.get('class', 'unknown'),
++            'construction_type': pred.get('class', 'unknown').capitalize(),
+             'area': area,
+             'dimensions': {
+                 'width': width,
+@@ -556,7 +692,7 @@ def process_images(project_id):
+                 'overall_status': 'requires_inspection',
+                 'compliance_score': 50.0,
+                 'detection_confidence': pred.get('confidence', 0),
+-                'construction_type': pred.get('class', 'unknown')
++                'construction_type': pred.get('class', 'unknown').capitalize()
+             } for i, pred in enumerate(roboflow_predictions)],
+             'recommendations': ['Satellite detections require manual verification'],
+             'satellite_integration': True,
+@@ -567,29 +703,30 @@ def process_images(project_id):
+     results = {
+         'total_images': 1,
+         'detections': [{
+-            'file_id': 'roboflow_upload',
++            'file_id': file_id or 'local_upload',
+             'filename': data.get('filename', 'uploaded_image'),
+             'constructions': [{
+                 'id': f'det_{i}',
+                 'bbox': [pred.get('x'), pred.get('y'), pred.get('width'), pred.get('height')],
+                 'confidence': pred.get('confidence', 0),
+-                'legal_status': analysis.get('overall_status', 'requires_inspection').upper(),
+-                'compliance_score': analysis.get('compliance_score', 50.0),
+-                'risk_score': analysis.get('risk_score', 0),
+-                'risk_factors': analysis.get('risk_factors', []),
+-                'class': pred.get('class', 'unknown'),
++                'legal_status': 'REQUIRES_INSPECTION',
++                'compliance_score': 50.0,
++                'risk_score': 0,
++                'risk_factors': [],
++                'class': pred.get('class', 'unknown').capitalize(),
+                 'area': satellite_detections[i]['area'] if i < len(satellite_detections) else 0
+-            } for i, (pred, analysis) in enumerate(zip(roboflow_predictions, legal_analysis.get('detailed_analysis', [])))],
++            } for i, pred in enumerate(roboflow_predictions)],
++            'predictions': roboflow_predictions, # Added for frontend compatibility
+             'construction_count': len(roboflow_predictions)
+         }],
+-        'confidence_score': legal_analysis.get('confidence_score', 60.0),
++        'confidence_score': (legal_analysis.get('compliance_rate', 60.0) / 100.0),
+         'legal_analysis': legal_analysis,  # Include full legal compliance analysis
+         'summary': {
+             'total_constructions_detected': len(roboflow_predictions),
+             'legal_constructions': legal_analysis.get('legal_constructions', 0),
+             'illegal_constructions': legal_analysis.get('illegal_constructions', 0),
+             'requires_inspection': legal_analysis.get('requires_inspection', 0),
+-            'compliance_rate': legal_analysis.get('compliance_rate', 50.0),
++            'compliance_rate': (legal_analysis.get('compliance_rate', 50.0) / 100.0),
+             'risk_level': legal_analysis.get('risk_level', 'Medium'),
+             'change_detection_areas': 0
+         }
+@@ -621,7 +758,8 @@ def process_images(project_id):
+                 # Draw bounding boxes and labels on the image
+                 draw = ImageDraw.Draw(image)
+                 try:
+-                    font = ImageFont.truetype("arial.ttf", 15) # You might need to provide a path to a font file
++                    # Try to use a larger font for better visibility
++                    font = ImageFont.truetype("arial.ttf", 40) 
+                 except IOError:
+                     font = ImageFont.load_default()
+ 
+@@ -629,11 +767,23 @@ def process_images(project_id):
+                     x, y, width, height = pred['x'], pred['y'], pred['width'], pred['height']
+                     x1, y1 = x - width / 2, y - height / 2
+                     x2, y2 = x + width / 2, y + height / 2
+-                    draw.rectangle([x1, y1, x2, y2], outline="red", width=2)
+-                    draw.text((x1, y1 - 10), f"{pred['class']} ({pred['confidence']:.2f})", fill="red", font=font)
+-
++                    
++                    label = f"{pred['class'].capitalize()} ({pred['confidence']:.2f})"
++                    
++                    # Draw box
++                    draw.rectangle([x1, y1, x2, y2], outline="red", width=5)
++                    
++                    # Draw label background
++                    text_bbox = draw.textbbox((x1, y1 - 45), label, font=font)
++                    draw.rectangle(text_bbox, fill="red")
++                    
++                    # Draw text
++                    draw.text((x1, y1 - 45), label, fill="white", font=font)
++
++                # Convert to RGB to prevent crashes when saving PNG (RGBA) as JPG
++                image = image.convert('RGB')
+                 image.save(processed_filepath)
+-                print(f"Saved processed image from Roboflow: {processed_filepath}")
++                print(f"Saved processed image: {processed_filepath}")
+             except Exception as e:
+                 print(f"Error saving processed image from Roboflow: {str(e)}")
+                 # Fallback to test image if available
+@@ -644,6 +794,35 @@ def process_images(project_id):
+                         print(f"Created fallback processed image: {processed_filepath}")
+                     except Exception as e:
+                         print(f"Error creating fallback processed image: {str(e)}")
++        elif target_image_path and os.path.exists(target_image_path):
++            # If no image data in JSON (local inference), use the target_image_path from disk
++            try:
++                from PIL import Image, ImageDraw, ImageFont
++                image = Image.open(target_image_path)
++                draw = ImageDraw.Draw(image)
++                
++                try:
++                    font = ImageFont.truetype("arial.ttf", 40)
++                except IOError:
++                    font = ImageFont.load_default()
++
++                for pred in roboflow_predictions:
++                    x, y, width, height = pred['x'], pred['y'], pred['width'], pred['height']
++                    x1, y1 = x - width / 2, y - height / 2
++                    x2, y2 = x + width / 2, y + height / 2
++                    
++                    label = f"{pred['class'].capitalize()} ({pred['confidence']:.2f})"
++                    
++                    draw.rectangle([x1, y1, x2, y2], outline="red", width=5)
++                    text_bbox = draw.textbbox((x1, y1 - 45), label, font=font)
++                    draw.rectangle(text_bbox, fill="red")
++                    draw.text((x1, y1 - 45), label, fill="white", font=font)
++
++                image = image.convert('RGB')
++                image.save(processed_filepath)
++                print(f"Saved processed image from local file: {processed_filepath}")
++            except Exception as e:
++                print(f"Error drawing on local file: {e}")
+         else:
+             # Fallback to test image if no image data is available
+             test_image_path = os.path.join(os.path.dirname(app.config['PROCESSED_IMAGES_FOLDER']), 'test.jpg')
+@@ -672,12 +851,12 @@ def process_images(project_id):
+     return jsonify({'message': 'Images processed successfully',
+                    'result_id': detection_result.id, 'results': results})
+ 
+-@app.route('/api/projects/<project_id>/results/<result_id>/feedback', methods=['POST'])
++@app.route('/api/projects/<project_id>/results/<string:result_id>/feedback', methods=['POST'])
+ @jwt_required()
+ def submit_feedback(project_id, result_id):
+     """
+     Submit user feedback (Confirm/Reject) for a detection.
+-    Payload: { "detection_index": 0, "status": "confirmed"|"rejected" }
++    Payload: { "item_index": 0, "status": "confirmed"|"rejected" }
+     """
+     user_id = get_jwt_identity()
+     project = Project.query.filter_by(id=project_id, user_id=user_id).first()
+@@ -689,45 +868,47 @@ def submit_feedback(project_id, result_id):
+         return jsonify({'message': 'Result not found'}), 404
+         
+     data = request.get_json()
+-    detection_index = data.get('detection_index')
++    item_index = data.get('item_index')
++    image_index = data.get('image_index')
+     status = data.get('status')
+     
+-    if detection_index is None or status not in ['confirmed', 'rejected']:
++    if item_index is None or status not in ['confirmed', 'rejected']:
+         return jsonify({'message': 'Invalid feedback data'}), 400
+         
+-    # Update the JSON data
+-    # (Deep copy to ensure SQLAlchemy detects change)
+-    detection_data = dict(result.detection_data)
+-    
+-    # Locate the specific detection
+-    # Assuming standard structure: ['detections'][0]['constructions'][detection_index]
+-    # OR flattened structure in 'predictions' depending on legacy vs new.
+-    # We will try to update it robustly.
++    detection_data = result.detection_data.copy() if result.detection_data else {}
++    updated = False
+     
+     target_detection = None
+     original_image_path = None
+     
+     try:
+-        # Check new format: detection_data['detections'][img_idx]['constructions'][det_idx]
+-        # BUT the UI often processes one image at a time or result might have multiple.
+-        # Simplification: The UI sends WHICH image index we are talking about too? 
+-        # For now, let's assume detection_index refers to the flattened list if possible,
+-        # OR the request includes 'image_index'.
+-        
+-        image_index = data.get('image_index', 0)
+-        
+-        if 'detections' in detection_data and len(detection_data['detections']) > image_index:
+-             img_result = detection_data['detections'][image_index]
+-             if 'constructions' in img_result and len(img_result['constructions']) > detection_index:
+-                 target_detection = img_result['constructions'][detection_index]
+-                 # Reconstruct absolute path for dataset manager
+-                 # stored path is usually relative to processed folder or just filename
+-                 # We need the ORIGINAL image ideally, but might only have processed.
+-                 # Actually, `img_result['filename']` stores the uploaded filename.
+-                 base_filename = img_result.get('filename')
+-                 if base_filename:
+-                     original_image_path = os.path.join(app.config['UPLOAD_FOLDER'], base_filename)
+-                     
++        if 'detections' in detection_data:
++            if image_index is not None and 0 <= image_index < len(detection_data['detections']):
++                img_res = detection_data['detections'][image_index]
++                if 'constructions' in img_res:
++                    if 0 <= item_index < len(img_res['constructions']):
++                        target_detection = img_res['constructions'][item_index]
++                        updated = True
++                        base_filename = img_res.get('filename')
++                        if base_filename:
++                            original_image_path = os.path.join(app.config['UPLOAD_FOLDER'], base_filename)
++            else:
++                # Fallback if image_index isn't provided or is invalid
++                for img_res in detection_data['detections']:
++                    if 'constructions' in img_res:
++                        if 0 <= item_index < len(img_res['constructions']):
++                            target_detection = img_res['constructions'][item_index]
++                            updated = True
++                            base_filename = img_res.get('filename')
++                            if base_filename:
++                                original_image_path = os.path.join(app.config['UPLOAD_FOLDER'], base_filename)
++                            break
++                            
++        elif 'analysis_results' in detection_data:
++             if 0 <= item_index < len(detection_data['analysis_results']):
++                 target_detection = detection_data['analysis_results'][item_index]
++                 updated = True
++                 
+     except Exception as e:
+         print(f"Error locating detection: {e}")
+         
+@@ -737,12 +918,14 @@ def submit_feedback(project_id, result_id):
+         
+         # Save to Dataset if confirmed
+         if status == 'confirmed' and original_image_path:
+-            bbox = target_detection.get('bbox') # [x, y, w, h]
++            bbox = target_detection.get('bbox')
+             label = target_detection.get('class', 'unknown')
+-            dataset_manager.save_verified_sample(original_image_path, bbox, label, status)
++            if bbox:
++                dataset_manager.save_verified_sample(original_image_path, bbox, label, status)
+             
+-        # Commit changes
++        from sqlalchemy.orm.attributes import flag_modified
+         result.detection_data = detection_data
++        flag_modified(result, 'detection_data')
+         db.session.commit()
+         return jsonify({'message': 'Feedback recorded', 'verification': target_detection['user_verification']})
+     else:
+@@ -759,65 +942,223 @@ def trigger_retrain():
+     status = training_service.check_and_train()
+     return jsonify(status)
+ 
++@app.route('/api/projects/<project_id>/segment', methods=['POST'])
++@jwt_required()
++def run_segmentation(project_id):
++    """
++    Run segmentation on an uploaded image or project image using Roboflow.
++    """
++    user_id = get_jwt_identity()
++    project = Project.query.filter_by(id=project_id, user_id=user_id).first()
++    if not project:
++        return jsonify({'message': 'Project not found'}), 404
++
++    data = request.json or {}
++    image_data = data.get('image')
++    filename = data.get('filename', 'segment_image.jpg')
++
++    if not image_data:
++        return jsonify({'message': 'No image data provided'}), 400
++
++    try:
++        # Decode base64 image
++        import base64
++        if ',' in image_data:
++            image_data = image_data.split(',')[1]
++        
++        temp_img_path = os.path.join(app.config['UPLOAD_FOLDER'], f"temp_seg_{uuid.uuid4()}.jpg")
++        with open(temp_img_path, 'wb') as f:
++            f.write(base64.b64decode(image_data))
++
++        # Run Roboflow Segmentation
++        seg_result = roboflow_segment(temp_img_path)
++
++        # Standardize detections
++        standardized_constructions = []
++        data_part = seg_result[0] if isinstance(seg_result, list) else seg_result
++        preds = data_part.get('predictions', {}).get('predictions', []) if isinstance(data_part.get('predictions'), dict) else data_part.get('predictions', [])
++        
++        for i, pred in enumerate(preds):
++            standardized_constructions.append({
++                'id': f'seg_det_{i}',
++                'class': pred.get('class', 'structure'),
++                'confidence': pred.get('confidence', 0),
++                'risk_score': (1 - pred.get('confidence', 0)) * 100,
++                'legal_status': 'REQUIRES_INSPECTION',
++                'risk_factors': ['Identified via Unified Segmentation Pass']
++            })
++
++        # Save processed image with overlay
++        processed_filename = f"seg_processed_{uuid.uuid4()}.jpg"
++        processed_filepath = os.path.join(app.config['PROCESSED_IMAGES_FOLDER'], processed_filename)
++        
++        from PIL import Image, ImageDraw
++        img = Image.open(temp_img_path).convert('RGB')
++        overlay = Image.new('RGBA', img.size, (0,0,0,0))
++        draw = ImageDraw.Draw(overlay)
++        
++        for pred in preds:
++            points = pred.get('points', [])
++            if points:
++                # points is a list of {'x': val, 'y': val}
++                poly = [(p['x'], p['y']) for p in points]
++                if len(poly) >= 3:
++                    draw.polygon(poly, fill=(0, 255, 0, 100), outline=(0, 255, 0, 255))
++        
++        final_img = Image.alpha_composite(img.convert('RGBA'), overlay).convert('RGB')
++        final_img.save(processed_filepath)
++
++        # Clean up temp file
++        if os.path.exists(temp_img_path):
++            os.remove(temp_img_path)
++
++        prediction_results = {
++            'assessment': {
++                'confidence_score': sum(p.get('confidence', 0) for p in preds) / len(preds) if preds else 0,
++                'compliance_rate': 0
++            },
++            'analysis_results': standardized_constructions,
++            'processed_image_path': processed_filename,
++            'segmentation_result': seg_result
++        }
++
++        # Save to DB
++        detection_result = DetectionResult(
++            project_id=project_id,
++            result_type='segmentation',
++            confidence_score=prediction_results['assessment']['confidence_score'],
++            detection_data=prediction_results,
++            processed_image_path=processed_filename
++        )
++        db.session.add(detection_result)
++        db.session.commit()
++
++        return jsonify({'message': 'Unified Segmentation complete', 'results': prediction_results})
++
++    except Exception as e:
++        print(f"Segmentation Analysis error: {e}")
++        return jsonify({'message': f'Segmentation Analysis Error: {str(e)}'}), 500
+ 
+ @app.route('/api/projects/<project_id>/change-detection', methods=['POST'])
+ @jwt_required()
+-def run_change_detection(project_id):
++def run_change_detection_json(project_id):
+     """
+-    Run change detection between two selected images.
+-    Payload: { "image_filename_1": "...", "image_filename_2": "..." }
++    Run change detection from base64 JSON payload.
+     """
+     user_id = get_jwt_identity()
+     project = Project.query.filter_by(id=project_id, user_id=user_id).first()
+     if not project:
+         return jsonify({'message': 'Project not found'}), 404
++
++    data = request.json or {}
++    img1_base64 = data.get('image1')
++    img2_base64 = data.get('image2')
++
++    if not img1_base64 or not img2_base64:
++        return jsonify({'message': 'Both image1 and image2 (base64) are required'}), 400
++
++    try:
++        import base64
++        path1 = os.path.join(app.config['UPLOAD_FOLDER'], f"cd1_json_{uuid.uuid4()}.jpg")
++        path2 = os.path.join(app.config['UPLOAD_FOLDER'], f"cd2_json_{uuid.uuid4()}.jpg")
+         
+-    data = request.get_json()
+-    file1 = data.get('image_filename_1')
+-    file2 = data.get('image_filename_2')
+-    
+-    if not file1 or not file2:
+-        return jsonify({'message': 'Please provide two images to compare'}), 400
++        for p, b64 in [(path1, img1_base64), (path2, img2_base64)]:
++            if ',' in b64: b64 = b64.split(',')[1]
++            with open(p, 'wb') as f:
++                f.write(base64.b64decode(b64))
++
++        result = change_detector.detect_changes(path1, path2)
++
++        # Cleanup temp files
++        if os.path.exists(path1): os.remove(path1)
++        if os.path.exists(path2): os.remove(path2)
++
++        if result.get('success'):
++            change_result = DetectionResult(
++                project_id=project_id,
++                result_type='change_detection',
++                confidence_score=result.get('change_score', 0),
++                detection_data=result,
++                processed_image_path=result.get('change_map_path')
++            )
++            db.session.add(change_result)
++            db.session.commit()
++            return jsonify({'message': 'Change detection complete', 'result': result})
++        else:
++            # Return validation errors with 400, other errors with 500
++            status_code = 400 if result.get('validation_failed') else 500
++            return jsonify({
++                'message': result.get('error', 'Change detection failed'),
++                'validation_failed': result.get('validation_failed', False)
++            }), status_code
++    except Exception as e:
++        print(f"JSON Change Detection error: {e}")
++        return jsonify({'message': f'Change Detection Error: {str(e)}'}), 500
++
++@app.route('/api/projects/<project_id>/change-detection-upload', methods=['POST'])
++@jwt_required()
++def run_change_detection_upload(project_id):
++    """
++    Run change detection from manually uploaded form data.
++    """
++    user_id = get_jwt_identity()
++    project = Project.query.filter_by(id=project_id, user_id=user_id).first()
++    if not project:
++        return jsonify({'message': 'Project not found'}), 404
+         
+-    # Construct absolute paths
+-    path1 = os.path.join(app.config['UPLOAD_FOLDER'], project_id, file1)
+-    path2 = os.path.join(app.config['UPLOAD_FOLDER'], project_id, file2)
++    if 'image1' not in request.files or 'image2' not in request.files:
++        return jsonify({'message': 'Please provide both image1 and image2 as files'}), 400
++        
++    file1 = request.files['image1']
++    file2 = request.files['image2']
+     
+-    if not os.path.exists(path1) or not os.path.exists(path2):
+-         # Try checking processed folder if they are processed images
+-         path1_proc = os.path.join(app.config['PROCESSED_IMAGES_FOLDER'], file1)
+-         path2_proc = os.path.join(app.config['PROCESSED_IMAGES_FOLDER'], file2)
+-         
+-         if os.path.exists(path1_proc): path1 = path1_proc
+-         if os.path.exists(path2_proc): path2 = path2_proc
++    if file1.filename == '' or file2.filename == '':
++        return jsonify({'message': 'Both files must have valid filenames'}), 400
++        
++    if not allowed_file(file1.filename, 'image') or not allowed_file(file2.filename, 'image'):
++         return jsonify({'message': 'Invalid file type. Only images allowed.'}), 400
+          
+-         if not os.path.exists(path1) or not os.path.exists(path2):
+-             return jsonify({'message': 'One or both images not found'}), 404
+-             
+-    result = change_detector.detect_changes(path1, path2)
+-    
+-    if result['success']:
+-        # Store result in DB? 
+-        # For simplicity, returning it directly. Ideally create a DetectionResult of type 'change_detection'
++    try:
++        project_dir = os.path.join(app.config['UPLOAD_FOLDER'], project_id)
++        os.makedirs(project_dir, exist_ok=True)
+         
+-        # Create DetectionResult entry
+-        change_result = DetectionResult(
+-            project_id=project.id,
+-            result_type='change_detection',
+-            confidence_score=result['change_score'],
+-            detection_data=result,
+-            processed_image_path=result['change_map_path']
+-        )
+-        db.session.add(change_result)
+-        db.session.commit()
++        path1 = os.path.join(app.config['PROCESSED_IMAGES_FOLDER'], f"cd_before_{uuid.uuid4()}.jpg")
++        path2 = os.path.join(app.config['PROCESSED_IMAGES_FOLDER'], f"cd_after_{uuid.uuid4()}.jpg")
+         
+-        return jsonify({
+-            'message': 'Change detection complete', 
+-            'result': result,
+-            'result_id': change_result.id
+-        })
+-    else:
+-        return jsonify({'message': f"Change detection failed: {result['error']}"}), 500
++        file1.save(path1)
++        file2.save(path2)
++        
++        result = change_detector.detect_changes(path1, path2)
++        
++        # Keep images in processed folder for UI comparison
++        result['before_image_path'] = os.path.basename(path1)
++        result['after_image_path'] = os.path.basename(path2)
++        
++        if result['success']:
++            change_result = DetectionResult(
++                project_id=project.id,
++                result_type='change_detection',
++                confidence_score=result['change_score'],
++                detection_data=result,
++                processed_image_path=result['change_map_path']
++            )
++            db.session.add(change_result)
++            db.session.commit()
++            
++            return jsonify({
++                'message': 'Change detection complete', 
++                'result': result,
++                'result_id': change_result.id
++            })
++        else:
++            # Return validation errors with 400, other errors with 500
++            status_code = 400 if result.get('validation_failed') else 500
++            return jsonify({
++                'message': result.get('error', 'Change detection failed'),
++                'validation_failed': result.get('validation_failed', False)
++            }), status_code
++    except Exception as e:
++        return jsonify({'message': f'Change detection error: {str(e)}'}), 500
+ 
+ 
+ @app.route('/api/projects/<project_id>/kml/<file_id>/view', methods=['GET'])
+@@ -832,13 +1173,11 @@ def view_kml(project_id, file_id):
+     if not kml_file:
+         return jsonify({'message': 'KML file not found'}), 404
+ 
+-    # Mock KML data
+-    return jsonify({
+-        'filename': kml_file.original_filename,
+-        'structure': {'placemarks': 5, 'folders': 1},
+-        'statistics': {'total_placemarks': 5, 'polygons': 3, 'points': 2},
+-        'elements': [{'name': 'Building A', 'type': 'Polygon', 'description': 'Residential'}]
+-    })
++    kml_path = os.path.join(app.config['UPLOAD_FOLDER'], project_id, kml_file.filename)
++    if not os.path.exists(kml_path):
++        return jsonify({'message': 'KML file missing on server'}), 404
++
++    return send_file(kml_path, mimetype='application/vnd.google-earth.kml+xml', as_attachment=False)
+ 
+ @app.route('/api/projects/<project_id>/kml/<file_id>/predict', methods=['POST'])
+ @jwt_required()
+@@ -850,78 +1189,184 @@ def predict_from_kml(project_id, file_id):
+ 
+     kml_file = ProjectFile.query.filter_by(id=file_id, project_id=project_id).first()
+     if not kml_file:
+-        return jsonify({'message': 'KML file not found'}), 404
++        return jsonify({'message': 'KML file not found in project'}), 404
+ 
+     kml_path = os.path.join(app.config['UPLOAD_FOLDER'], project_id, kml_file.filename)
+     if not os.path.exists(kml_path):
+-        return jsonify({'message': 'KML file missing on server'}), 404
+-
+-    # Parse KML content
+-    kml_data = parse_kml_content(kml_path)
++        return jsonify({'message': f'KML file missing on server: {kml_file.filename}'}), 404
+ 
+-    # Use real AI analysis with OpenAI API
+     try:
+-        analysis_result = analyze_kml_compliance(kml_data)
++        # Parse KML content
++        kml_data = parse_kml_content(kml_path)
++        if 'error' in kml_data:
++            return jsonify({'message': f'KML parsing failed: {kml_data["error"]}'}), 400
++
++        # Calculate center point from placemarks
++        placemarks = kml_data.get('placemarks', [])
++        if not placemarks:
++            return jsonify({'message': 'KML contains no placemarks to analyze. Ensure your KML file has <Placemark> elements with <coordinates>.'}), 400
++            
++        # Collect all coordinates
++        all_coords = []
++        for p in placemarks:
++            coords = p.get('coordinates', [])
++            if coords:
++                if isinstance(coords[0], (list, tuple)):
++                    all_coords.extend(coords)
++                else:
++                    all_coords.append(coords)
++        
++        if not all_coords:
++            return jsonify({'message': 'No valid coordinates found in KML placemarks. Ensure boundaries have <coordinates> tags.'}), 400
++
++        # Validate coordinate ranges
++        for coord in all_coords:
++            lon, lat = coord[0], coord[1]
++            if not (-180 <= lon <= 180 and -90 <= lat <= 90):
++                return jsonify({'message': f'Invalid coordinates in KML: lon={lon}, lat={lat}. Must be within valid geographic ranges.'}), 400
++             
++        avg_lat = sum(c[1] for c in all_coords) / len(all_coords)
++        avg_lon = sum(c[0] for c in all_coords) / len(all_coords)
+ 
+-        if 'error' in analysis_result:
++        # Calculate boundary area (sq meters) from coordinates
++        boundary_area_sqm = 0
++        try:
++            if len(all_coords) >= 3:
++                from math import radians, cos
++                # Approximate area using Shoelace formula with lat/lon to meters conversion
++                n = len(all_coords)
++                area = 0
++                for i in range(n):
++                    j = (i + 1) % n
++                    xi = all_coords[i][0] * 111320 * cos(radians(avg_lat))
++                    yi = all_coords[i][1] * 110540
++                    xj = all_coords[j][0] * 111320 * cos(radians(avg_lat))
++                    yj = all_coords[j][1] * 110540
++                    area += xi * yj - xj * yi
++                boundary_area_sqm = abs(area) / 2
++        except Exception as area_err:
++            print(f"Area calculation error: {area_err}")
++        
++        # Fetch satellite snapshot from Esri World Imagery
++        import requests
++        snapshot_filename = f"kml_snap_{uuid.uuid4()}.jpg"
++        snapshot_path = os.path.join(app.config['UPLOAD_FOLDER'], snapshot_filename)
++        
++        static_url = f"https://static.arcgis.com/staticmap?center={avg_lon},{avg_lat}&zoom=17&size=800x600&maptype=satellite"
++        print(f"Fetching satellite snapshot for AI analysis: {static_url}")
++        
++        snapshot_fetched = False
++        try:
++            response = requests.get(static_url, timeout=15)
++            if response.status_code == 200 and len(response.content) > 1000:
++                with open(snapshot_path, 'wb') as f:
++                    f.write(response.content)
++                snapshot_fetched = True
++            else:
++                print(f"Static map fetch returned status {response.status_code}, content length {len(response.content)}")
++        except requests.RequestException as req_err:
++            print(f"Static map fetch failed: {req_err}")
++
++        if not snapshot_fetched:
++            # Fallback to project image
++            project_files = ProjectFile.query.filter_by(project_id=project_id, file_type='image').all()
++            if project_files:
++                snapshot_path = project_files[0].file_path
++                print(f"Using project image as fallback: {snapshot_path}")
++            elif app.config.get('TESTING'):
++                from PIL import Image as PILImage
++                dummy_img = PILImage.new('RGB', (800, 600), color='green')
++                dummy_img.save(snapshot_path)
++            else:
++                return jsonify({'message': 'Could not fetch satellite image for the KML area. Please upload a satellite image of the area first.'}), 400
++
++        # Run Roboflow AI segmentation on the snapshot
++        print(f"Running Roboflow segmentation on KML area snapshot...")
++        from roboflow_segmentation import segment_image as roboflow_segment
++        seg_result = roboflow_segment(snapshot_path)
++        
++        # Standardize detections
++        standardized_constructions = []
++        classes_found = set()
++        data_part = seg_result[0] if isinstance(seg_result, list) else seg_result
++        preds = data_part.get('predictions', {}).get('predictions', []) if isinstance(data_part.get('predictions'), dict) else data_part.get('predictions', [])
++        
++        for i, pred in enumerate(preds):
++            cls_name = pred.get('class', 'structure')
++            classes_found.add(cls_name)
++            standardized_constructions.append({
++                'id': f'kml_det_{i}',
++                'class': cls_name,
++                'confidence': pred.get('confidence', 0),
++                'risk_score': (1 - pred.get('confidence', 0)) * 100,
++                'legal_status': 'REQUIRES_INSPECTION',
++                'risk_factors': ['Identified via KML-AI Analysis']
++            })
++
++        # Draw segmentation overlay on image
++        processed_filename = f"kml_processed_{uuid.uuid4()}.jpg"
++        processed_filepath = os.path.join(app.config['PROCESSED_IMAGES_FOLDER'], processed_filename)
++        
++        from PIL import Image as PILImage, ImageDraw
++        img = PILImage.open(snapshot_path).convert('RGB')
++        overlay = PILImage.new('RGBA', img.size, (0,0,0,0))
++        draw = ImageDraw.Draw(overlay)
++        
++        for pred in preds:
++            points = pred.get('points', [])
++            if points:
++                poly = [(p['x'], p['y']) for p in points]
++                if len(poly) >= 3:
++                    draw.polygon(poly, fill=(255, 165, 0, 100), outline=(255, 165, 0, 255))
++        
++        final_img = PILImage.alpha_composite(img.convert('RGBA'), overlay).convert('RGB')
++        final_img.save(processed_filepath)
+ 
+-            mock_assessment = {
+-                'total_constructions': kml_data.get('total_placemarks', 0),
+-                'legal_constructions': max(1, kml_data.get('total_placemarks', 0) // 2),
+-                'illegal_constructions': kml_data.get('total_placemarks', 0) // 2,
+-                'requires_inspection': 1,
+-                'confidence_score': 0.85,
+-                'risk_level': 'medium',
+-                'compliance_rate': 60.0,
+-                'summary': f'AI analysis failed, using fallback: {analysis_result["error"]}'
+-            }
+-            prediction_results = {
+-                'assessment': mock_assessment,
+-                'message': f'AI analysis failed: {analysis_result["error"]}',
+-                'placemarks_analyzed': kml_data.get('total_placemarks', 0)
+-            }
+-        else:
+-            prediction_results = {
+-                'assessment': analysis_result['assessment'],
+-                'analysis_results': analysis_result['analysis_results'],
+-                'message': 'Real AI analysis completed successfully',
+-                'placemarks_analyzed': kml_data.get('total_placemarks', 0)
+-            }
+-    except Exception as e:
+-        # Fallback to mock response if any error occurs
+-        mock_assessment = {
+-            'total_constructions': kml_data.get('total_placemarks', 0),
+-            'legal_constructions': max(1, kml_data.get('total_placemarks', 0) // 2),
+-            'illegal_constructions': kml_data.get('total_placemarks', 0) // 2,
+-            'requires_inspection': 1,
+-            'confidence_score': 0.85,
+-            'risk_level': 'medium',
+-            'compliance_rate': 60.0,
+-            'summary': f'AI analysis error, using fallback: {str(e)}'
+-        }
+         prediction_results = {
+-            'assessment': mock_assessment,
+-            'message': f'AI analysis error: {str(e)}',
+-            'placemarks_analyzed': kml_data.get('total_placemarks', 0)
++            'status': 'success',
++            'assessment': {
++                'total_constructions': len(preds),
++                'legal_constructions': 0,
++                'illegal_constructions': 0,
++                'requires_inspection': len(preds),
++                'confidence_score': data_part.get('confidence', 0.8),
++                'risk_level': 'medium',
++                'compliance_rate': 0
++            },
++            'analysis_results': standardized_constructions,
++            'detections': standardized_constructions,
++            'boundary_area_sqm': round(boundary_area_sqm, 1),
++            'classes_found': list(classes_found),
++            'placemarks_analyzed': len(placemarks),
++            'center': {'lat': avg_lat, 'lon': avg_lon}
+         }
+ 
+-    detection_result = DetectionResult(
+-        project_id=project_id, result_type='kml_prediction',
+-        confidence_score=prediction_results['assessment'].get('confidence_score'), detection_data=prediction_results
+-    )
+-    db.session.add(detection_result)
+-    db.session.commit()
++        detection_result = DetectionResult(
++            project_id=project_id, 
++            result_type='kml_prediction',
++            confidence_score=prediction_results['assessment']['confidence_score'],
++            detection_data=prediction_results,
++            processed_image_path=processed_filename
++        )
++        db.session.add(detection_result)
++        db.session.commit()
+ 
+-    return jsonify({'message': 'KML analysis completed', 'results': prediction_results})
++        return jsonify({'message': 'KML-AI Analysis complete', 'results': prediction_results})
++
++    except Exception as e:
++        print(f"[ERROR] KML-AI Analysis error: {e}")
++        import traceback
++        traceback.print_exc()
++        return jsonify({'message': f'KML analysis failed: {str(e)}'}), 500
+ 
+ @app.route('/api/projects/<project_id>/processed-image/<filename>', methods=['GET'])
+ def get_processed_image(project_id, filename):
+     # This endpoint doesn't require JWT as it's used for image display in the frontend
+-    processed_image_path = os.path.join(os.getcwd(), app.config['PROCESSED_IMAGES_FOLDER'], filename)
+-    if os.path.exists(processed_image_path):
+-        return send_file(processed_image_path)
+-    else:
++    directory = app.config['PROCESSED_IMAGES_FOLDER']
++    file_path = os.path.join(directory, filename)
++    if not os.path.exists(file_path):
+         return jsonify({'message': 'Processed image not found'}), 404
++    return send_from_directory(directory, filename)
+ 
+ @app.route('/api/projects/<project_id>/generate-report', methods=['POST'])
+ @jwt_required()
+@@ -1017,64 +1462,76 @@ def generate_report(project_id):
+                                 current_y -= 20
+ 
+                 # Add detection details with enhanced Risk Analysis
+-                if result.detection_data and 'detections' in result.detection_data:
+-                    for img_results in result.detection_data['detections']:
+-                        for det_idx, detection in enumerate(img_results.get('constructions', [])):
+-                            if current_y < 200:
+-                                p.showPage()
+-                                current_y = height - 100
+-
+-                            p.setFont("Helvetica-Bold", 11)
+-                            # Identifier
+-                            det_id = detection.get('id', f'det_{det_idx}')
+-                            p.drawString(50, current_y, f"Detection ID: {det_id}")
+-                            
+-                            # Risk Score
+-                            risk_score = detection.get('risk_score', 0)
+-                            p.drawString(250, current_y, f"Risk Score: {risk_score:.1f}/100")
+-                            
+-                            current_y -= 15
+-                            
+-                            # Status and Class
+-                            p.setFont("Helvetica", 10)
+-                            status = detection.get('legal_status', 'UNKNOWN').replace('_', ' ')
+-                            cls = detection.get('class', 'structure')
+-                            p.drawString(50, current_y, f"Class: {cls} | Status: {status}")
+-                            current_y -= 15
+-                            
+-                            # Risk Factors
+-                            risk_factors = detection.get('risk_factors', [])
+-                            if risk_factors:
+-                                p.drawString(50, current_y, "Risk Factors:")
+-                                current_y -= 12
+-                                for factor in risk_factors:
+-                                    p.drawString(70, current_y, f"- {factor}")
+-                                    current_y -= 12
+-                            else:
+-                                p.setForegroundColorRGB(0, 0.5, 0) # Dark Green
+-                                p.drawString(50, current_y, "No significant risk factors detected.")
+-                                p.setForegroundColorRGB(0, 0, 0) # Reset
+-                                current_y -= 12
+-                                
+-                            # Verification Status
+-                            verification = detection.get('user_verification')
+-                            if verification:
+-                                ver_text = f"User Verified: {verification.upper()}"
+-                                p.setFont("Helvetica-Bold", 10)
+-                                if verification == 'confirmed':
+-                                    p.setForegroundColorRGB(0, 0.6, 0) # Green
+-                                else:
+-                                    p.setForegroundColorRGB(0.8, 0, 0) # Red
+-                                p.drawString(50, current_y, ver_text)
+-                                p.setForegroundColorRGB(0, 0, 0) # Reset
+-                                current_y -= 20
+-                            else:
+-                                current_y -= 10
+-                                
+-                            p.setLineWidth(0.5)
+-                            p.line(50, current_y, width - 50, current_y)
+-                            current_y -= 20
+-
++                if result.result_type == 'change_detection':
++                    if current_y < 200:
++                        p.showPage()
++                        current_y = height - 100
++                    p.setFont("Helvetica-Bold", 11)
++                    p.drawString(50, current_y, "AI Change Analysis Metrics")
++                    current_y -= 15
++                    p.setFont("Helvetica", 10)
++                    score = result.detection_data.get('change_score', 0)
++                    cnt = result.detection_data.get('change_count', 0)
++                    p.drawString(50, current_y, f"Overall Change Score: {score}%")
++                    p.drawString(250, current_y, f"Detected Change Clusters: {cnt}")
++                    current_y -= 20
++                    p.drawString(50, current_y, "This analysis compared two temporal snapshots to identify construction progress or land-use shifts.")
++                    current_y -= 25
++                elif result.result_type == 'kml_prediction' or result.result_type == 'segmentation':
++                    if current_y < 250:
++                        p.showPage()
++                        current_y = height - 100
++                    
++                    p.setFont("Helvetica-Bold", 11)
++                    p.drawString(50, current_y, "Semantic Land-Use Breakdown (AI Segmentation)")
++                    current_y -= 20
++                    
++                    # Group by class to show a summary table
++                    class_counts = {}
++                    constructions = []
++                    if result.detection_data and 'detections' in result.detection_data:
++                        for img_res in result.detection_data['detections']:
++                            for c in img_res.get('constructions', []):
++                                cls = c.get('class', 'unknown').capitalize()
++                                class_counts[cls] = class_counts.get(cls, 0) + 1
++                                constructions.append(c)
++                    
++                    p.setFont("Helvetica", 10)
++                    # Simple table header
++                    p.drawString(70, current_y, "Category")
++                    p.drawString(200, current_y, "Count")
++                    p.drawString(300, current_y, "Average Confidence")
++                    current_y -= 15
++                    p.line(70, current_y+10, 450, current_y+10)
++                    
++                    for cls, count in class_counts.items():
++                        avg_conf = sum(c.get('confidence', 0) for c in constructions if c.get('class').capitalize() == cls) / count
++                        p.drawString(70, current_y, cls)
++                        p.drawString(200, current_y, str(count))
++                        p.drawString(300, current_y, f"{avg_conf*100:.1f}%")
++                        current_y -= 15
++                    
++                    current_y -= 20
++                    p.setFont("Helvetica-Bold", 10)
++                    p.drawString(50, current_y, "Top High-Risk Detections:")
++                    current_y -= 15
++                    
++                    # Show top 5 detections
++                    sorted_const = sorted(constructions, key=lambda x: x.get('confidence', 0), reverse=True)
++                    for det in sorted_const[:5]:
++                        if current_y < 100:
++                            p.showPage()
++                            current_y = height - 100
++                        p.setFont("Helvetica", 9)
++                        p.drawString(60, current_y, f"- {det.get('class').capitalize()} - Confidence: {det.get('confidence')*100:.1f}% | Status: {det.get('legal_status', 'REQUIRES INSPECTION')}")
++                        current_y -= 12
++                    
++                    current_y -= 20
++                    p.setLineWidth(0.5)
++                    p.line(50, current_y, width - 50, current_y)
++                    current_y -= 20
++                elif result.detection_data and 'detections' in result.detection_data:
++                    pass
+         # Add footer
+         p.setFont("Helvetica", 8)
+         p.drawString(50, 30, "This report was automatically generated by ConstruPrex Decision Support System.")
+@@ -1182,6 +1639,8 @@ def export_project_zip(project_id):
+         return jsonify({'message': f'Error creating ZIP export: {str(e)}'}), 500
+ 
+ 
++
++
+             
+ @app.route('/api/auth/login', methods=['POST'])
+ def login():
+@@ -1350,3 +1809,4 @@ if __name__ == '__main__':
+ 
+         # Always start the server
+         app.run(debug=True, host='0.0.0.0', port=5000)
++

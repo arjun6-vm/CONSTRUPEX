@@ -1,0 +1,11 @@
+
+path: C:\costruprex\backend\datasets\roboflow\master_dataset
+train: train/images
+val: valid/images
+nc: 5
+names:
+  0: building
+  1: road
+  2: waterbody
+  3: vegetation
+  4: barren_land

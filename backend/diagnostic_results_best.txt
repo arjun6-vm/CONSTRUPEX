@@ -1,0 +1,23 @@
+Model loaded: c:\costruprex\backend\trained_models\fine_tune\weights\best.pt
+Classes: {0: 'building', 1: 'road', 2: 'waterbody', 3: 'vegetation', 4: 'barren_land'}
+Inference run on c:\costruprex\backend\uploads\inference_08bec333-b5a3-411f-bf66-4375076a38d3.jpg
+Found 19 boxes on test image.
+  Class: vegetation, Conf: 0.3087
+  Class: vegetation, Conf: 0.2801
+  Class: vegetation, Conf: 0.1936
+  Class: vegetation, Conf: 0.1465
+  Class: vegetation, Conf: 0.1231
+  Class: vegetation, Conf: 0.1113
+  Class: vegetation, Conf: 0.0821
+  Class: vegetation, Conf: 0.0791
+  Class: vegetation, Conf: 0.0554
+  Class: vegetation, Conf: 0.0509
+  Class: vegetation, Conf: 0.0442
+  Class: vegetation, Conf: 0.0389
+  Class: vegetation, Conf: 0.0388
+  Class: vegetation, Conf: 0.0312
+  Class: vegetation, Conf: 0.0248
+  Class: vegetation, Conf: 0.0234
+  Class: vegetation, Conf: 0.0185
+  Class: vegetation, Conf: 0.0128
+  Class: vegetation, Conf: 0.0122

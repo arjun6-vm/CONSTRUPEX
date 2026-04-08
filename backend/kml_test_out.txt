@@ -1,0 +1,5 @@
+Name: Unnamed Polygon      | Category: area
+Name: Lake View            | Category: water
+Name: Green Park           | Category: forest
+Name: City Boundary Limit  | Category: boundary
+Name: Warehouse Building   | Category: building

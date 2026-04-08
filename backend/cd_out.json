@@ -1,0 +1,11 @@
+{
+  "message": "Change detection complete",
+  "result": {
+    "change_area_pixels": 0,
+    "change_map_path": "change_diff_2324007d-e316-413e-81b4-a27a88e250db.jpg",
+    "change_score": 0.0,
+    "success": true,
+    "timestamp": "2026-02-23T22:36:12.845414"
+  },
+  "result_id": "18ce2260-8940-4b89-9227-0ebd20ff3a0c"
+}

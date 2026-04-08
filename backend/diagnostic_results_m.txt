@@ -1,0 +1,41 @@
+Model loaded: c:\costruprex\backend\yolov8m.pt
+Classes: {0: 'person', 1: 'bicycle', 2: 'car', 3: 'motorcycle', 4: 'airplane', 5: 'bus', 6: 'train', 7: 'truck', 8: 'boat', 9: 'traffic light', 10: 'fire hydrant', 11: 'stop sign', 12: 'parking meter', 13: 'bench', 14: 'bird', 15: 'cat', 16: 'dog', 17: 'horse', 18: 'sheep', 19: 'cow', 20: 'elephant', 21: 'bear', 22: 'zebra', 23: 'giraffe', 24: 'backpack', 25: 'umbrella', 26: 'handbag', 27: 'tie', 28: 'suitcase', 29: 'frisbee', 30: 'skis', 31: 'snowboard', 32: 'sports ball', 33: 'kite', 34: 'baseball bat', 35: 'baseball glove', 36: 'skateboard', 37: 'surfboard', 38: 'tennis racket', 39: 'bottle', 40: 'wine glass', 41: 'cup', 42: 'fork', 43: 'knife', 44: 'spoon', 45: 'bowl', 46: 'banana', 47: 'apple', 48: 'sandwich', 49: 'orange', 50: 'broccoli', 51: 'carrot', 52: 'hot dog', 53: 'pizza', 54: 'donut', 55: 'cake', 56: 'chair', 57: 'couch', 58: 'potted plant', 59: 'bed', 60: 'dining table', 61: 'toilet', 62: 'tv', 63: 'laptop', 64: 'mouse', 65: 'remote', 66: 'keyboard', 67: 'cell phone', 68: 'microwave', 69: 'oven', 70: 'toaster', 71: 'sink', 72: 'refrigerator', 73: 'book', 74: 'clock', 75: 'vase', 76: 'scissors', 77: 'teddy bear', 78: 'hair drier', 79: 'toothbrush'}
+Inference run on c:\costruprex\backend\uploads\inference_08bec333-b5a3-411f-bf66-4375076a38d3.jpg
+Found 37 boxes on test image.
+  Class: broccoli, Conf: 0.1251
+  Class: broccoli, Conf: 0.0710
+  Class: broccoli, Conf: 0.0469
+  Class: potted plant, Conf: 0.0457
+  Class: broccoli, Conf: 0.0443
+  Class: broccoli, Conf: 0.0419
+  Class: broccoli, Conf: 0.0404
+  Class: broccoli, Conf: 0.0396
+  Class: person, Conf: 0.0378
+  Class: broccoli, Conf: 0.0297
+  Class: potted plant, Conf: 0.0269
+  Class: broccoli, Conf: 0.0265
+  Class: broccoli, Conf: 0.0260
+  Class: broccoli, Conf: 0.0238
+  Class: broccoli, Conf: 0.0231
+  Class: broccoli, Conf: 0.0212
+  Class: potted plant, Conf: 0.0200
+  Class: broccoli, Conf: 0.0182
+  Class: broccoli, Conf: 0.0180
+  Class: broccoli, Conf: 0.0180
+  Class: broccoli, Conf: 0.0177
+  Class: broccoli, Conf: 0.0153
+  Class: broccoli, Conf: 0.0150
+  Class: broccoli, Conf: 0.0150
+  Class: broccoli, Conf: 0.0141
+  Class: broccoli, Conf: 0.0130
+  Class: broccoli, Conf: 0.0128
+  Class: person, Conf: 0.0122
+  Class: broccoli, Conf: 0.0120
+  Class: broccoli, Conf: 0.0118
+  Class: broccoli, Conf: 0.0117
+  Class: broccoli, Conf: 0.0114
+  Class: broccoli, Conf: 0.0109
+  Class: broccoli, Conf: 0.0108
+  Class: broccoli, Conf: 0.0107
+  Class: broccoli, Conf: 0.0104
+  Class: traffic light, Conf: 0.0102

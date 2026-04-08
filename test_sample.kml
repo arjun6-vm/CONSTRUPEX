@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Test Construction Sites</name>
+    <Placemark>
+      <name>Building A</name>
+      <description>Residential building - approved permit</description>
+      <Point>
+        <coordinates>-74.0060,40.7128,0</coordinates>
+      </Point>
+    </Placemark>
+    <Placemark>
+      <name>Building B</name>
+      <description>Commercial structure - unauthorized construction</description>
+      <Point>
+        <coordinates>-74.0065,40.7130,0</coordinates>
+      </Point>
+    </Placemark>
+  </Document>
+</kml>

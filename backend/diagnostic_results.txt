@@ -1,0 +1,17 @@
+Model loaded: c:\costruprex\backend\trained_models\production_model.pt
+Classes: {0: 'building', 1: 'road', 2: 'waterbody', 3: 'vegetation', 4: 'barren_land'}
+Inference run on c:\costruprex\backend\uploads\inference_08bec333-b5a3-411f-bf66-4375076a38d3.jpg
+Found 13 boxes on test image.
+  Class: vegetation, Conf: 0.4318
+  Class: vegetation, Conf: 0.2237
+  Class: waterbody, Conf: 0.0946
+  Class: waterbody, Conf: 0.0258
+  Class: waterbody, Conf: 0.0252
+  Class: waterbody, Conf: 0.0221
+  Class: waterbody, Conf: 0.0209
+  Class: waterbody, Conf: 0.0189
+  Class: waterbody, Conf: 0.0175
+  Class: waterbody, Conf: 0.0171
+  Class: waterbody, Conf: 0.0135
+  Class: waterbody, Conf: 0.0119
+  Class: waterbody, Conf: 0.0107

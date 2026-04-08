@@ -1,0 +1,60 @@
+{
+  "assessment": {
+    "total_constructions": 1,
+    "high_risk_count": 1,
+    "risk_level": "High",
+    "compliance_rate": 15.0,
+    "average_risk_score": 85.0,
+    "category_counts": {
+      "building": 1,
+      "water": 0,
+      "forest": 0,
+      "boundary": 0,
+      "area": 0
+    },
+    "detailed_analysis": [
+      {
+        "name": "Unnamed",
+        "category": "building",
+        "coordinates": "-74.006,40.7128,0\n              -74.006,40.7228,0\n              -74.016,40.7228,0\n              -74.016,40.7128,0\n              -74.006,40.7128,0",
+        "risk_score": 85,
+        "risk_factors": [
+          "DEMO MODE: Simulated unauthorized construction outside approved zones."
+        ],
+        "zone_detected": "residential",
+        "overall_status": "illegal",
+        "compliance_score": 15,
+        "geometry_details": {
+          "irregular_shape": false
+        },
+        "id": "item_1"
+      }
+    ],
+    "recommendations": [
+      "Priority Inspection: 1 structures flagged as High Risk.",
+      "Check against official municipal approval maps."
+    ],
+    "analysis_method": "Spatial Decision Support (Risk Scoring)",
+    "timestamp": "2026-02-23T11:53:35.764353"
+  },
+  "analysis_results": [
+    {
+      "name": "Unnamed",
+      "category": "building",
+      "coordinates": "-74.006,40.7128,0\n              -74.006,40.7228,0\n              -74.016,40.7228,0\n              -74.016,40.7128,0\n              -74.006,40.7128,0",
+      "risk_score": 85,
+      "risk_factors": [
+        "DEMO MODE: Simulated unauthorized construction outside approved zones."
+      ],
+      "zone_detected": "residential",
+      "overall_status": "illegal",
+      "compliance_score": 15,
+      "geometry_details": {
+        "irregular_shape": false
+      },
+      "id": "item_1"
+    }
+  ],
+  "message": "Real AI analysis completed successfully",
+  "placemarks_analyzed": 1
+}

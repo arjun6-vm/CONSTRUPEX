@@ -1,0 +1,69 @@
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Glassmorphism Map Tooltips */
+.glass-pill-tooltip {
+  background: rgba(15, 23, 42, 0.45) !important;
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  color: white !important;
+  border-radius: 24px !important;
+  padding: 6px 14px !important;
+  font-family: 'Inter', system-ui, sans-serif !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.3px !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15) !important;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+  white-space: nowrap !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+/* Hide Leaflet's default tooltip triangle arrow */
+.glass-pill-tooltip::before {
+  display: none !important;
+}
+
+.glass-pill-tooltip:hover {
+  background: rgba(15, 23, 42, 0.6) !important;
+  transform: scale(1.05) !important;
+}
+
+.leaflet-tooltip-left.glass-pill-tooltip::before,
+.leaflet-tooltip-right.glass-pill-tooltip::before,
+.leaflet-tooltip-top.glass-pill-tooltip::before,
+.leaflet-tooltip-bottom.glass-pill-tooltip::before { 
+  display: none !important; 
+}
+
+/* ── Change Detection & KML Loading Spinner ── */
+.cd-spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2.5px solid rgba(255, 255, 255, 0.3);
+  border-top: 2.5px solid white;
+  border-radius: 50%;
+  animation: cd-spin 0.8s linear infinite;
+}
+
+@keyframes cd-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* ── Pulse animation for loading states ── */
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.3); }
+  50% { box-shadow: 0 0 0 8px rgba(37, 99, 235, 0); }
+}
+
+.pulse-loading {
+  animation: pulse-glow 1.5s ease-in-out infinite;
+}

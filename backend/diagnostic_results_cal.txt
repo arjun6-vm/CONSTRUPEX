@@ -1,0 +1,2 @@
+Model loaded: c:\costruprex\backend\runs\calibration_run\weights\best.pt
+Classes: {0: 'building', 1: 'road', 2: 'waterbody', 3: 'vegetation', 4: 'barren_land'}

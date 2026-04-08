@@ -1,0 +1,46 @@
+﻿============================= test session starts =============================
+platform win32 -- Python 3.11.0, pytest-8.4.2, pluggy-1.6.0
+rootdir: C:\costruprex\backend
+plugins: anyio-4.10.0, langsmith-0.4.28
+collected 24 items
+
+test_backend_endpoints.py ........................                       [100%]
+
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:283
+  DeprecationWarning: the load_module() method is deprecated and slated for removal in Python 3.12; use exec_module() instead
+
+..\..\Users\carju\AppData\Roaming\Python\Python311\site-packages\transformers\utils\generic.py:441
+  FutureWarning: `torch.utils._pytree._register_pytree_node` is deprecated. Please use `torch.utils._pytree.register_pytree_node` instead.
+
+<frozen importlib._bootstrap>:241
+  DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:241
+  DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 24 passed, 4 warnings in 9.38s ========================
+python : sys:1: 
+DeprecationWarning: 
+builtin type 
+swigvarlink has no 
+__module__ attribute
+At line:1 char:1
++ python -m pytest test
+_backend_endpoints.py 
+> test_results.txt 
+2>&1# W ...
++ ~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo     
+         : NotSpecifi  
+  ed: (sys:1: Deprec   
+ at...ule__ attribu    
+te:String) [], Rem    
+oteException
+    + FullyQualifiedEr 
+   rorId : NativeComm  
+  andError
+ 
