@@ -1,48 +1,51 @@
-# CONSTRUPEX: Advanced Spatial Analysis & Construction Auditing
+# Construpex
 
-**CONSTRUPEX** is a high-performance Geospatial AI platform designed for automated construction auditing, land-use classification, and temporal change detection. By integrating state-of-the-art Computer Vision with GIS processing, it provides robust, georeferenced insights for urban planning and legal compliance.
+**Construpex** is a full-stack geospatial intelligence platform for monitoring, analyzing, and reporting construction activities using satellite imagery, KML/GIS boundaries, and AI/computer vision.
 
-## 🚀 Key Features
+## Features
 
-*   **KML Boundary Uploads**: Define precise audit zones using standard KML files.
-*   **AI-Driven Satellite Segmentation**: High-precision land-use classification (Buildings, Roads, Water, Crops, Forest) powered by **Roboflow**.
-*   **Spatial Boundary Masking**: AI analysis is strictly confined to KML-defined polygons, eliminating false positives and ensuring focused audits.
-*   **Temporal Change Detection**: Compare historical and current satellite imagery to identify new constructions, removals, and land-use shifts.
-*   **Intelligent PDF Report Generation**: Automated generation of comprehensive audit reports with data-rich tables and visual findings.
+- **Public Landing Page (`/`)**: Overview of Construpex capabilities, 4-step workflow, and quick access to Sign Up and Login.
+- **Authentication (`/login`, `/register`, `/profile`)**:
+  - JWT-based registration and login.
+  - Email/Gmail OTP password reset flow and profile management.
+- **Dashboard (`/dashboard`)**: KPI summary cards, project search, status badges, and project management.
+- **Create Project (`/create-project`)**: Interactive Leaflet OpenStreetMap coordinate picker and project metadata form.
+- **Project Workspace (`/project/:projectId`)**:
+  - **Overview**: Site metadata, coordinates, and file summary.
+  - **Segmentation**: Satellite image upload and AI segmentation analysis.
+  - **Results**: Structured detection outputs.
+  - **Map View**: Esri World Imagery satellite tiles and KML boundary overlays.
+  - **Change Detection**: Before/after satellite image comparison.
+  - **Exports**: Automated PDF report generation and ZIP project export.
 
----
+## Tech Stack
 
-## 🛠️ Installation & Setup
+- **Frontend**: React 18, React Router, Leaflet / React Leaflet, Axios, React Toastify
+- **Backend**: Flask 2.3, Flask-JWT-Extended, Flask-SQLAlchemy, GeoAlchemy2, OpenCV, PyTorch, Ultralytics, ReportLab
+- **Database**: PostgreSQL + PostGIS (with SQLite fallback for local development)
 
-### Prerequisites
-*   **Node.js**: v18.0+
-*   **Python**: v3.10+
-*   **Database**: PostgreSQL with **PostGIS** extension
+## Local Development
 
-### 1. Backend Setup
+### Backend
 ```bash
 cd backend
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
+python -m venv .venv
+.venv\Scripts\activate
 pip install -r requirements.txt
 python app.py
 ```
 
-### 2. Frontend Setup
+### Frontend
 ```bash
 cd frontend
 npm install
 npm start
 ```
 
----
+## Docker Deployment
 
-## 🚦 How to Run the Audit
-1. Access the dashboard at `http://localhost:3000`.
-2. Upload a **KML file** to define your target area.
-3. Upload satellite imagery for the "Before" and "After" states.
-4. Run the **AI Analysis** to generate segmentation masks and change detection results.
-5. Review the georeferenced findings and export the **Final Audit Report (PDF)**.
-
----
-© 2026 CONSTRUPEX Spatial Systems
+```bash
+docker compose up --build
+```
+- Frontend: `http://localhost:3000`
+- Backend API: `http://localhost:5000`

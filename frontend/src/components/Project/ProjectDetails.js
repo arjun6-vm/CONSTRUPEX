@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { MapContainer, TileLayer, WMSTileLayer, LayersControl, GeoJSON, useMap } from 'react-leaflet';
 import { kml } from '@tmcw/togeojson';
@@ -8,6 +8,19 @@ import 'leaflet/dist/leaflet.css';
 import { projectService } from '../../services/projectService';
 import { imageService } from '../../services/imageService';
 import LoadingSpinner from '../Common/LoadingSpinner';
+import {
+  IconHome,
+  IconLayers,
+  IconFileText,
+  IconMapPin,
+  IconActivity,
+  IconFolder,
+  IconCalendar,
+  IconDownload,
+  IconTrash,
+  IconCloud,
+  IconSearch,
+} from '../Common/Icons';
 
 // Top-level subcomponent to handle programmatic Leaflet bounds updating
 const MapBoundsUpdater = ({ kmls, project }) => {
@@ -691,6 +704,7 @@ const ProjectDetails = ({ user }) => {
 
   // Segmentation State & Handlers
   const [segFile, setSegFile] = useState(null);
+  const segInputRef = useRef(null);
   const [segResult, setSegResult] = useState(null);
   const [isSegmenting, setIsSegmenting] = useState(false);
   const [segPreview, setSegPreview] = useState(null);
@@ -1058,31 +1072,16 @@ const ProjectDetails = ({ user }) => {
     const hasOnlyKmlFiles = selectedFiles.length > 0 && selectedFiles.every(f => f.name.toLowerCase().endsWith('.kml') || f.name.toLowerCase().endsWith('.kmz'));
 
     return (
-      <div className="p-4">
-        <h2 className="text-2xl font-bold mb-4">Upload Files</h2>
-        <div className="mb-4">
-          <input
-            type="file"
-            multiple
-            onChange={handleFileChange}
-            className="mb-4 p-2 border rounded"
-          />
-        </div>
-
-        <div className="flex flex-wrap gap-4">
-          <button
-            onClick={handleUploadFiles}
-            disabled={uploading || !selectedFiles.length}
-            className="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600 disabled:opacity-50"
-          >
+      <div>
+        <h3 style={{ fontSize: '16px', fontWeight: 700, marginBottom: '6px' }}>Upload Files</h3>
+        <p style={{ color: '#64748B', fontSize: '14px', marginBottom: '14px' }}>Add satellite images or KML boundaries for this site.</p>
+        <input type="file" multiple onChange={handleFileChange} style={{ marginBottom: '12px' }} />
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button type="button" onClick={handleUploadFiles} disabled={uploading || !selectedFiles.length} className="btn btn-primary btn-sm">
             {uploading ? 'Uploading...' : 'Upload Files'}
           </button>
-
           {!hasOnlyKmlFiles && (
-            <button
-              onClick={() => setActiveTab('segmentation')}
-              className="bg-green-500 text-white px-4 py-2 rounded hover:bg-green-600 transition-colors"
-            >
+            <button type="button" onClick={() => setActiveTab('segmentation')} className="btn btn-secondary btn-sm">
               Go to Segmentation
             </button>
           )}
@@ -1097,112 +1096,125 @@ const ProjectDetails = ({ user }) => {
   const imageFiles = project.files.filter(f => f.file_type === 'image');
   const kmlFiles = project.files.filter(f => f.file_type === 'kml');
 
+  const tabMeta = {
+    overview: { label: 'Overview', icon: <IconHome size={15} /> },
+    segmentation: { label: 'Segmentation', icon: <IconLayers size={15} /> },
+    results: { label: 'Results', icon: <IconFileText size={15} /> },
+    'map-view': { label: 'Map View', icon: <IconMapPin size={15} /> },
+    'change-detection': { label: 'Change Detection', icon: <IconActivity size={15} /> },
+  };
+
   return (
-    <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '30px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '30px', padding: '30px', background: 'white', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)' }}>
+    <div className="workspace">
+      <div className="crumbs">
+        <Link to="/dashboard" aria-label="Dashboard"><IconHome size={14} /></Link>
+        <Link to="/dashboard">Projects</Link>
+        <span>/</span>
+        <span style={{ color: '#0F172A', fontWeight: 600 }}>{project.name}</span>
+      </div>
+
+      <div className="ws-head">
         <div>
-          <h1 style={{ fontSize: '28px', fontWeight: '700', color: '#1f2937', marginBottom: '8px' }}>🏗️ {project.name}</h1>
-          <p style={{ fontSize: '16px', color: '#6b7280', marginBottom: '16px' }}>{project.description || 'No description provided'}</p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', fontSize: '14px', color: '#6b7280' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>📍 {project.location_description}</span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>📅 Created: {parseUtcDate(project.created_at).toLocaleDateString()}</span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>📊 {project.files ? project.files.length : 0} files, {project.results ? project.results.length : 0} analyses</span>
+          <div className="ws-title">
+            <h1>{project.name}</h1>
+            <span className="badge badge-success">Active</span>
           </div>
+          <p style={{ color: '#64748B', fontSize: '14px', marginTop: '4px' }}>{project.description || 'No description provided'}</p>
         </div>
-        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+        <div className="ws-actions">
           <button onClick={() => {
-            try {
-              toast.info('Triggering model training...');
-              projectService.triggerModelReload()
-                .then(() => toast.success('Training started in background! Model will hot-reload when done.'))
-                .catch(error => toast.error('Failed to trigger training: ' + error.message));
-            } catch (error) {
-              toast.error('Error: ' + error.message);
-            }
-          }} style={{ background: 'linear-gradient(135deg, #8b5cf6, #7c3aed)', color: 'white', border: 'none', borderRadius: '6px', padding: '10px 16px', fontWeight: '600', cursor: 'pointer' }}>
-            🧠 Train Model
-          </button>
+            toast.info('Triggering model training...');
+            projectService.triggerModelReload()
+              .then(() => toast.success('Training started in background! Model will hot-reload when done.'))
+              .catch(error => toast.error('Failed to trigger training: ' + error.message));
+          }} className="btn btn-secondary btn-sm">Train Model</button>
           <button onClick={() => {
-            try {
-              toast.info('Generating report...');
-              projectService.generateReport(projectId)
-                .then(() => toast.success('Report generated successfully!'))
-                .catch(error => toast.error('Failed to generate report: ' + (error.message || 'Unknown error')));
-            } catch (error) {
-              toast.error('Failed to generate report: ' + (error.message || 'Unknown error'));
-            }
-          }} className="btn btn-primary">📄 Generate Report</button>
-          <button onClick={() => projectService.exportProjectZip(projectId)} className="btn btn-primary">📦 Export ZIP</button>
-          <button onClick={handleDeleteProject} style={{ padding: '10px 16px', background: 'linear-gradient(135deg, #ef4444, #dc2626)', color: 'white', border: 'none', borderRadius: '6px', fontSize: '14px', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s ease' }}>
-            🗑️ Delete Project
-          </button>
+            toast.info('Generating report...');
+            projectService.generateReport(projectId)
+              .then(() => toast.success('Report generated successfully!'))
+              .catch(error => toast.error('Failed to generate report: ' + (error.message || 'Unknown error')));
+          }} className="btn btn-secondary btn-sm"><IconFileText size={14} /> Generate Report</button>
+          <button onClick={() => projectService.exportProjectZip(projectId)} className="btn btn-primary btn-sm"><IconDownload size={14} /> Export ZIP</button>
+          <button onClick={handleDeleteProject} className="btn btn-danger btn-sm"><IconTrash size={14} /> Delete</button>
         </div>
       </div>
 
-      <div style={{ display: 'flex', background: 'white', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)', marginBottom: '30px', overflow: 'hidden' }}>
-        {['overview', 'segmentation', 'results', 'map-view', 'change-detection'].map(tab => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            style={{ flex: 1, padding: '16px 20px', background: 'none', border: 'none', fontSize: '14px', fontWeight: '600', color: activeTab === tab ? '#3b82f6' : '#6b7280', cursor: 'pointer', transition: 'all 0.2s ease', borderBottom: activeTab === tab ? '3px solid #3b82f6' : '3px solid transparent' }}
-          >
-            {tab === 'overview' && '📊 Overview'}
-            {tab === 'results' && `📈 Results (${project.results.length})`}
-            {tab === 'map-view' && '🌍 Map View'}
-            {tab === 'segmentation' && '🛰️ Segmentation'}
-            {tab === 'change-detection' && '🔄 Change Detection'}
+      <div className="workspace-tabs">
+        {Object.keys(tabMeta).map((tab) => (
+          <button key={tab} type="button" className={`ws-tab ${activeTab === tab ? 'active' : ''}`} onClick={() => setActiveTab(tab)}>
+            {tabMeta[tab].icon}
+            {tabMeta[tab].label}
           </button>
         ))}
       </div>
 
-      <div style={{ background: 'white', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)', minHeight: '400px', padding: '30px' }}>
+      <div className="workspace-body">
 
         {activeTab === 'overview' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '30px' }}>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '24px' }}>
-              <div style={{ background: '#f8fafc', padding: '24px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                <h3 style={{ fontSize: '18px', fontWeight: '700', color: '#1f2937', marginBottom: '16px' }}>📍 Project Location</h3>
-                <p style={{ marginBottom: '8px', color: '#4b5563' }}><strong>Coordinates:</strong> {project.latitude.toFixed(6)}, {project.longitude.toFixed(6)}</p>
-                <p style={{ marginBottom: '8px', color: '#4b5563' }}><strong>Description:</strong> {project.location_description || 'No description'}</p>
+          <div className="info-grid">
+            <section className="info-card">
+              <h3 style={{ color: '#1D4ED8' }}><IconMapPin size={16} /> Project Information</h3>
+              <div className="info-row"><b>Location</b><span>{project.location_description || 'Not set'}</span></div>
+              <div className="info-row"><b>Coordinates</b><span>{Number(project.latitude).toFixed(6)}, {Number(project.longitude).toFixed(6)}</span></div>
+              <div className="info-row"><b>Description</b><span>{project.description || 'No description'}</span></div>
+              <div className="info-row"><b>Created</b><span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}><IconCalendar size={14} /> {parseUtcDate(project.created_at).toLocaleDateString('en-GB')}</span></div>
+            </section>
+            <section className="info-card">
+              <h3 style={{ color: '#D97706' }}><IconFolder size={16} /> File Summary</h3>
+              <div className="file-stats">
+                <div><strong>{imageFiles.length}</strong><span>Satellite Images</span></div>
+                <div><strong>{kmlFiles.length}</strong><span>KML Files</span></div>
+                <div><strong>{project.results ? project.results.length : 0}</strong><span>Analyses</span></div>
               </div>
-              <div style={{ background: '#f8fafc', padding: '24px', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-                <h3 style={{ fontSize: '18px', fontWeight: '700', color: '#1f2937', marginBottom: '16px' }}>📁 File Summary</h3>
-                <div style={{ display: 'flex', gap: '24px' }}>
-                  <div style={{ textAlign: 'center' }}>
-                    <span style={{ display: 'block', fontSize: '24px', fontWeight: '700', color: '#3b82f6' }}>{imageFiles.length}</span>
-                    <span style={{ fontSize: '12px', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Satellite Images</span>
-                  </div>
-                  <div style={{ textAlign: 'center' }}>
-                    <span style={{ display: 'block', fontSize: '24px', fontWeight: '700', color: '#3b82f6' }}>{kmlFiles.length}</span>
-                    <span style={{ fontSize: '12px', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.5px' }}>KML Files</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+            </section>
           </div>
         )}
 
         {activeTab === 'segmentation' && (
           <div>
-            <h3 style={{ fontSize: '20px', fontWeight: '700', color: '#1f2937', marginBottom: '20px' }}>🛰️ Satellite Segmentation</h3>
-            <p className="text-gray-600 mb-6">Process high-resolution satellite imagery using Roboflow Computer Vision models.</p>
-            
-            <div style={{ marginBottom: '40px', padding: '24px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              <h4 style={{ fontSize: '16px', fontWeight: '600', color: '#4b5563', marginBottom: '12px' }}>Upload Image for AI Analysis</h4>
-              <input type="file" onChange={(e) => setSegFile(e.target.files[0])} style={{ marginBottom: '16px', display: 'block' }} />
-              <button
-                onClick={handleRunSegmentation}
-                disabled={isSegmenting || !segFile}
-                style={{ background: 'linear-gradient(135deg, #10b981, #059669)', color: 'white', border: 'none', padding: '12px 24px', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s ease', display: 'flex', alignItems: 'center', gap: '8px' }}
-              >
-                {isSegmenting ? 'Processing...' : '🛰️ Run Segmentation Analysis'}
-              </button>
+            <h2 style={{ fontSize: '20px', fontWeight: 800, marginBottom: '4px' }}>Satellite Segmentation</h2>
+            <p style={{ color: '#64748B', fontSize: '14px', marginBottom: '16px' }}>Process high-resolution satellite imagery using Roboflow Computer Vision models.</p>
+            <div className="seg-layout">
+              <div>
+                <div
+                  className="dropzone"
+                  onClick={() => segInputRef.current?.click()}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (e.dataTransfer.files?.[0]) setSegFile(e.dataTransfer.files[0]);
+                  }}
+                >
+                  <span style={{ color: '#2563EB', marginBottom: '8px' }}><IconCloud size={36} /></span>
+                  <strong>Drag &amp; drop satellite image here</strong>
+                  <span>or <em>click to browse</em></span>
+                  <small>Supported formats: JPG, PNG, TIFF &nbsp;|&nbsp; Max size: 50MB</small>
+                  {segFile && <small style={{ color: '#1D4ED8', marginTop: '10px' }}>{segFile.name}</small>}
+                  <input ref={segInputRef} type="file" accept="image/*,.tif,.tiff" hidden onChange={(e) => setSegFile(e.target.files[0])} />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRunSegmentation}
+                  disabled={isSegmenting || !segFile}
+                  className="btn btn-primary"
+                  style={{ marginTop: '14px' }}
+                >
+                  <IconSearch size={15} />
+                  {isSegmenting ? 'Processing...' : 'Run Segmentation Analysis'}
+                </button>
+              </div>
+              <aside className="how-card">
+                <h3>How it Works</h3>
+                <ol>
+                  <li><i>1</i><span>Upload satellite image</span></li>
+                  <li><i>2</i><span>Run AI segmentation</span></li>
+                  <li><i>3</i><span>View and analyze results</span></li>
+                </ol>
+              </aside>
             </div>
-
             {segResult && (
-              <div style={{ marginTop: '30px' }}>
-                <h4 style={{ fontSize: '18px', fontWeight: '700', color: '#1f2937', marginBottom: '16px' }}>AI Model Output</h4>
+              <div style={{ marginTop: '24px' }}>
+                <h3 style={{ fontSize: '16px', fontWeight: 700, marginBottom: '12px' }}>AI Model Output</h3>
                 <SegmentationOverlay segResult={segResult} projectId={projectId} />
               </div>
             )}
@@ -1211,7 +1223,8 @@ const ProjectDetails = ({ user }) => {
 
         {activeTab === 'results' && (
           <div>
-            <h3 style={{ fontSize: '20px', fontWeight: '700', color: '#1f2937', marginBottom: '20px' }}>📈 Analysis Results</h3>
+            <h2 style={{ fontSize: '20px', fontWeight: 800, marginBottom: '4px' }}>Analysis Results</h2>
+            <p style={{ color: '#64748B', fontSize: '14px', marginBottom: '16px' }}>View AI analysis outputs and detected construction details.</p>
             {/* Undo Button for Feedback */}
             {feedbackHistory.length > 0 && (
               <button
@@ -1226,7 +1239,12 @@ const ProjectDetails = ({ user }) => {
               </button>
             )}
             {!project.results || project.results.length === 0 ? (
-              <p>No analysis results yet. Process your files to see results here.</p>
+              <div className="empty-panel">
+                <div className="empty-glyph"><IconFileText size={28} /></div>
+                <h3>No analysis results yet</h3>
+                <p>Process your uploaded files to see detection results here.</p>
+                <button type="button" className="btn btn-primary" onClick={() => setActiveTab('segmentation')}>Run an Analysis</button>
+              </div>
             ) : (
               <div>
                 <div style={{ marginBottom: '30px' }}>

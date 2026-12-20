@@ -2,9 +2,16 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { authService } from '../../services/authService';
+import { IconSatellite } from '../Common/Icons';
+import registerBgImg from '../../assets/register-bg.jpg';
 
 const Register = ({ onLogin }) => {
-  const [formData, setFormData] = useState({ username: '', email: '', password: '', confirmPassword: '' });
+  const [formData, setFormData] = useState({
+    username: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+  });
   const [loading, setLoading] = useState(false);
 
   const handleChange = (e) => {
@@ -20,7 +27,7 @@ const Register = ({ onLogin }) => {
     setLoading(true);
     try {
       await authService.register({ username: formData.username, email: formData.email, password: formData.password });
-      toast.success('Registration successful! Please login.');
+      toast.success('Account created! Signing you in...');
       const loginResponse = await authService.login({ username: formData.username, password: formData.password });
       const { access_token, user } = loginResponse.data;
       onLogin(user, access_token);
@@ -32,46 +39,78 @@ const Register = ({ onLogin }) => {
   };
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)', padding: '20px' }}>
-      <div style={{ background: 'white', borderRadius: '16px', boxShadow: '0 20px 25px rgba(0, 0, 0, 0.1)', maxWidth: '450px', width: '100%', overflow: 'hidden' }}>
-        <div style={{ background: 'linear-gradient(135deg, #3b82f6, #1d4ed8)', color: 'white', textAlign: 'center', padding: '40px 30px' }}>
-          <h1 style={{ fontSize: '28px', fontWeight: '700', marginBottom: '8px' }}>🛰️ Construction Detector</h1>
-          <h2 style={{ fontSize: '20px', fontWeight: '500', marginBottom: '12px', opacity: '0.9' }}>Create Your Account</h2>
-          <p style={{ fontSize: '14px', opacity: '0.8', lineHeight: '1.5' }}>Join us to monitor construction activities with AI technology</p>
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--color-bg)', padding: '24px' }}>
+      <div className="card" style={{
+        maxWidth: '920px',
+        width: '100%',
+        overflow: 'hidden',
+        boxShadow: 'var(--shadow-lg)',
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+      }}>
+        <div style={{
+          backgroundImage: `linear-gradient(160deg, rgba(6, 13, 26, 0.72) 0%, rgba(15, 32, 56, 0.65) 100%), url(${registerBgImg})`,
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+          color: '#FFFFFF',
+          padding: '40px 36px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          minHeight: '500px',
+        }}>
+          <Link to="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', color: '#FFFFFF', textDecoration: 'none', fontSize: '16px', fontWeight: 800, letterSpacing: '0.04em' }}>
+            <span style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#1D4ED8', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              <IconSatellite size={17} />
+            </span>
+            <span>CONSTRUPEX</span>
+          </Link>
+
+          <div>
+            <h2 style={{ fontSize: '28px', fontWeight: 800, color: '#FFFFFF', lineHeight: 1.2, marginBottom: '12px' }}>
+              Join Construpex
+            </h2>
+            <p style={{ fontSize: '15px', color: '#CBD5E1', lineHeight: 1.6 }}>
+              Create an account to start analyzing construction activities with satellite imagery.
+            </p>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} style={{ padding: '40px 30px' }}>
-          {['username', 'email', 'password', 'confirmPassword'].map(field => (
-            <div key={field} className="form-group">
-              <label htmlFor={field}>{field === 'confirmPassword' ? 'Confirm Password' : field.charAt(0).toUpperCase() + field.slice(1)}</label>
-              <input
-                type={field.includes('password') ? 'password' : field === 'email' ? 'email' : 'text'}
-                id={field}
-                name={field}
-                value={formData[field]}
-                onChange={handleChange}
-                required
-                placeholder={`Enter your ${field === 'confirmPassword' ? 'password confirmation' : field}`}
-              />
+        <div style={{ padding: '36px', background: '#FFFFFF', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+          <h1 style={{ fontSize: '24px', fontWeight: 800, color: 'var(--color-heading)', marginBottom: '22px' }}>Create Your Account</h1>
+
+          <form onSubmit={handleSubmit}>
+            <div className="form-group">
+              <label htmlFor="username">Username</label>
+              <input type="text" id="username" name="username" autoComplete="username" value={formData.username} onChange={handleChange} required placeholder="Enter username" />
             </div>
-          ))}
 
-          <button
-            type="submit"
-            disabled={loading}
-            style={{ width: '100%', padding: '16px', background: 'linear-gradient(135deg, #3b82f6, #1d4ed8)', color: 'white', border: 'none', borderRadius: '8px', fontSize: '16px', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s ease', marginTop: '10px' }}
-          >
-            {loading ? 'Creating Account...' : 'Register'}
-          </button>
-        </form>
+            <div className="form-group">
+              <label htmlFor="email">Email (Gmail)</label>
+              <input type="email" id="email" name="email" autoComplete="email" value={formData.email} onChange={handleChange} required placeholder="you@gmail.com" />
+            </div>
 
-        <div style={{ textAlign: 'center', padding: '20px 30px 30px', color: '#6b7280' }}>
-          <p>
+            <div className="form-group">
+              <label htmlFor="password">Password</label>
+              <input type="password" id="password" name="password" autoComplete="new-password" value={formData.password} onChange={handleChange} required placeholder="Create a password" />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="confirmPassword">Confirm Password</label>
+              <input type="password" id="confirmPassword" name="confirmPassword" autoComplete="new-password" value={formData.confirmPassword} onChange={handleChange} required placeholder="Re-enter password" />
+            </div>
+
+            <button type="submit" disabled={loading} className="btn btn-primary btn-lg" style={{ width: '100%', marginTop: '6px' }}>
+              {loading ? 'Creating Account...' : 'Create Account'}
+            </button>
+          </form>
+
+          <div style={{ textAlign: 'center', marginTop: '18px', fontSize: '14px', color: 'var(--color-muted)' }}>
             Already have an account?{' '}
-            <Link to="/login" style={{ color: '#3b82f6', textDecoration: 'none', fontWeight: '600' }}>
-              Login here
+            <Link to="/login" style={{ color: 'var(--color-primary)', textDecoration: 'none', fontWeight: 600 }}>
+              Login
             </Link>
-          </p>
+          </div>
         </div>
       </div>
     </div>

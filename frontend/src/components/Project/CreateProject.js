@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import { projectService } from '../../services/projectService';
 import L from 'leaflet';
+import { IconSatellite, IconFileText, IconMapPin, IconArrowRight } from '../Common/Icons';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -12,10 +13,15 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
 });
 
-const CreateProject = ({ user }) => {
+const CreateProject = () => {
   const navigate = useNavigate();
+  const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
-    name: '', description: '', location_description: '', latitude: 40.7128, longitude: -74.0060
+    name: '',
+    description: '',
+    location_description: '',
+    latitude: 40.7128,
+    longitude: -74.006,
   });
   const [loading, setLoading] = useState(false);
 
@@ -23,7 +29,7 @@ const CreateProject = ({ user }) => {
     useMapEvents({
       click(e) {
         const { lat, lng } = e.latlng;
-        setFormData(prev => ({ ...prev, latitude: lat, longitude: lng }));
+        setFormData((prev) => ({ ...prev, latitude: lat, longitude: lng }));
       },
     });
     return null;
@@ -33,11 +39,23 @@ const CreateProject = ({ user }) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+  const goReview = () => {
+    if (!formData.name.trim()) {
+      toast.error('Project name is required');
+      return;
+    }
+    setStep(3);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!formData.name.trim()) {
+      toast.error('Project name is required');
+      setStep(1);
+      return;
+    }
     setLoading(true);
     try {
-      console.log('Sending project data:', formData);
       const response = await projectService.createProject(formData);
       toast.success('Project created successfully!');
       navigate(`/project/${response.data.id}`);
@@ -49,65 +67,91 @@ const CreateProject = ({ user }) => {
   };
 
   return (
-    <div style={{ maxWidth: '900px', margin: '0 auto', padding: '30px' }}>
-      <div style={{ textAlign: 'center', marginBottom: '40px' }}>
-        <h1 style={{ fontSize: '32px', fontWeight: '700', color: '#1f2937', marginBottom: '12px' }}>🏗️ Create New Detection Project</h1>
-        <p style={{ fontSize: '16px', color: '#6b7280', maxWidth: '600px', margin: '0 auto', lineHeight: '1.6' }}>
-          Set up a new project to monitor construction activities in your area of interest
-        </p>
-      </div>
-
-      <form onSubmit={handleSubmit} style={{ background: 'white', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)', overflow: 'hidden' }}>
-        <div style={{ padding: '30px', borderBottom: '1px solid #e5e7eb' }}>
-          <h2 style={{ fontSize: '20px', fontWeight: '700', color: '#1f2937', marginBottom: '20px' }}>📋 Project Information</h2>
-
-          <div className="form-group">
-            <label htmlFor="name">Project Name *</label>
-            <input type="text" id="name" name="name" value={formData.name} onChange={handleChange} required placeholder="Enter project name" />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="description">Description</label>
-            <textarea id="description" name="description" value={formData.description} onChange={handleChange} rows="3" placeholder="Describe your project (optional)" />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="location_description">Location Description</label>
-            <input type="text" id="location_description" name="location_description" value={formData.location_description} onChange={handleChange} placeholder="e.g., Downtown Manhattan, NYC" />
+    <div className="create-shell">
+      <form className="create-card" onSubmit={handleSubmit}>
+        <div className="create-intro">
+          <span className="brand-mark"><IconSatellite size={16} /></span>
+          <div>
+            <h1>Create New Detection Project</h1>
+            <p>Set up a new project to monitor construction activities in your area of interest.</p>
           </div>
         </div>
 
-        <div style={{ padding: '30px' }}>
-          <h2 style={{ fontSize: '20px', fontWeight: '700', color: '#1f2937', marginBottom: '20px' }}>📍 Location Selection</h2>
-          <p style={{ color: '#6b7280', marginBottom: '20px' }}>Click on the map to select your area of interest</p>
-
-          <div style={{ display: 'flex', gap: '20px', marginBottom: '20px', padding: '16px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label style={{ fontSize: '12px', fontWeight: '600', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Latitude:</label>
-              <span style={{ fontSize: '14px', fontWeight: '600', color: '#1f2937', fontFamily: 'Courier New, monospace' }}>{formData.latitude.toFixed(6)}</span>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label style={{ fontSize: '12px', fontWeight: '600', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Longitude:</label>
-              <span style={{ fontSize: '14px', fontWeight: '600', color: '#1f2937', fontFamily: 'Courier New, monospace' }}>{formData.longitude.toFixed(6)}</span>
-            </div>
-          </div>
-
-          <div style={{ borderRadius: '8px', overflow: 'hidden', border: '1px solid #e2e8f0' }}>
-            <MapContainer center={[formData.latitude, formData.longitude]} zoom={10} style={{ height: '400px', width: '100%' }}>
-              <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='&copy; OpenStreetMap contributors' />
-              <Marker position={[formData.latitude, formData.longitude]} />
-              <LocationPicker />
-            </MapContainer>
-          </div>
+        <div className="stepper">
+          {[
+            { n: 1, label: 'Project Details' },
+            { n: 2, label: 'Select Location' },
+            { n: 3, label: 'Review & Create' },
+          ].map((item, idx) => (
+            <React.Fragment key={item.n}>
+              {idx > 0 && <span className="step-line" />}
+              <button
+                type="button"
+                className={`step ${step === item.n ? 'active' : ''} ${step > item.n ? 'done' : ''}`}
+                onClick={() => {
+                  if (item.n === 3) goReview();
+                  else setStep(item.n);
+                }}
+              >
+                <i>{item.n}</i>
+                {item.label}
+              </button>
+            </React.Fragment>
+          ))}
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '16px', padding: '30px', background: '#f8fafc' }}>
-          <button type="button" onClick={() => navigate('/dashboard')} style={{ padding: '12px 24px', background: 'white', color: '#6b7280', border: '1px solid #d1d5db', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s ease' }}>
-            Cancel
-          </button>
-          <button type="submit" disabled={loading} style={{ padding: '12px 24px', background: 'linear-gradient(135deg, #10b981, #059669)', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s ease' }}>
-            {loading ? 'Creating...' : 'Create Project'}
-          </button>
+        {step === 3 ? (
+          <div className="review-list">
+            <div><span>Project Name</span><strong>{formData.name}</strong></div>
+            <div><span>Description</span><strong>{formData.description || '—'}</strong></div>
+            <div><span>Location</span><strong>{formData.location_description || '—'}</strong></div>
+            <div><span>Coordinates</span><strong>{formData.latitude.toFixed(6)}, {formData.longitude.toFixed(6)}</strong></div>
+          </div>
+        ) : (
+          <div className="create-grid">
+            <section className="panel">
+              <h2 style={{ color: '#C2410C' }}><IconFileText size={16} /> Project Information</h2>
+              <label htmlFor="name" style={{ fontSize: '13px', fontWeight: 600 }}>Project Name <span style={{ color: '#EF4444' }}>*</span></label>
+              <input className="plain-input" id="name" name="name" value={formData.name} onChange={handleChange} placeholder="Enter project name" required />
+              <label htmlFor="description" style={{ fontSize: '13px', fontWeight: 600 }}>Description</label>
+              <textarea className="plain-area" id="description" name="description" value={formData.description} onChange={handleChange} placeholder="Describe your project (optional)" />
+              <label htmlFor="location_description" style={{ fontSize: '13px', fontWeight: 600 }}>Location Description</label>
+              <input className="plain-input" id="location_description" name="location_description" value={formData.location_description} onChange={handleChange} placeholder="e.g., Downtown Manhattan, NYC" style={{ marginBottom: 0 }} />
+            </section>
+
+            <section className="panel">
+              <h2 style={{ color: '#1D4ED8' }}><IconMapPin size={16} /> Select Project Location</h2>
+              <div className="map-frame">
+                <MapContainer center={[formData.latitude, formData.longitude]} zoom={12} style={{ height: '100%', width: '100%' }}>
+                  <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; OpenStreetMap" />
+                  <Marker position={[formData.latitude, formData.longitude]} />
+                  <LocationPicker />
+                </MapContainer>
+              </div>
+              <div className="coord-line">
+                <span><b>Latitude:</b> {formData.latitude.toFixed(6)}</span>
+                <span><b>Longitude:</b> {formData.longitude.toFixed(6)}</span>
+              </div>
+            </section>
+          </div>
+        )}
+
+        <div className="create-footer">
+          {step === 3 ? (
+            <button type="button" className="btn btn-secondary" onClick={() => setStep(1)}>Back</button>
+          ) : (
+            <Link to="/dashboard" className="btn btn-secondary">Cancel</Link>
+          )}
+          {step === 3 ? (
+            <button type="submit" className="btn btn-primary" disabled={loading}>
+              {loading ? 'Creating...' : 'Create Project'}
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primary" onClick={goReview}>
+              Next: Review
+              <IconArrowRight size={15} />
+            </button>
+          )}
         </div>
       </form>
     </div>
